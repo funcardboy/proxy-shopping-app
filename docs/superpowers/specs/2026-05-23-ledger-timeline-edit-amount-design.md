@@ -26,6 +26,15 @@ Owner: sam
 ### 3.1 入口
 在客戶詳情頁 `src/app/customer/[id]/page.tsx` 的 timeline 每張卡片加入「改」按鈕。
 
+### 3.1.1 Timeline 資料必須保留原始紀錄資訊（避免改錯筆）
+「改」按鈕必須帶到 modal 的 payload 需要包含：
+- kind: `"item" | "payment"`
+- id: string（對應 Items/Payments sheet 的 A 欄 uuid）
+- direction（只限 payment）：`"in" | "out"`
+- amountHkd（payment）/ costHkd（item）：number
+
+注意：timeline list 的 React `key` 應使用 `${kind}-${id}`，不可用 idx（避免排序後 key 變動造成錯誤更新）。
+
 ### 3.2 Modal（只改金額）
 - 點「改」後彈出 modal：
   - 顯示交易類型（label）+ 日期（只顯示，不可改）
@@ -39,8 +48,19 @@ Owner: sam
 - **Items**：允許直接 override `costHkd`（不會同步更新 `costJpy` / `exchangeRate`）
 - **Payments**：直接 override `amountHkd`
 
+#### 金額輸入驗證
+- 金額必須為有限數字（`Number.isFinite`）
+- 不接受空值 / NaN
+- 建議規則：`>= 0`（不允許負數；正負號語意由 payment.direction / timeline side 決定）
+- 小數：建議允許，最多 2 位小數；顯示與寫入一致
+
 ## 4. API 設計
 新增兩條 Next.js route：
+
+> Next.js App Router 路由檔案：
+> - `src/app/api/items/[id]/route.ts`（PATCH）
+> - `src/app/api/payments/[id]/route.ts`（PATCH）
+> 保留現有 `src/app/api/items/route.ts`、`src/app/api/payments/route.ts` 的 GET/POST。
 
 ### 4.1 Items
 - `PATCH /api/items/:id`
@@ -63,11 +83,13 @@ Owner: sam
 - ID column：`Items!A`
 - costHkd column：`Items!G`
 - 做法：讀取 `Items!A2:A` 取得 id 列表 → 找到 matching id 的 index → 計 rowNum = index + 2 → update `Items!G{rowNum}`
+  - 如果 id 出現多於一次（資料異常），API 應返回錯誤（建議 409 或 500），避免靜默更新第一筆
 
 ### 5.2 Payments sheet
 - ID column：`Payments!A`
 - amountHkd column：`Payments!C`
 - 做法：讀取 `Payments!A2:A` → 找 rowNum → update `Payments!C{rowNum}`
+  - 如果 id 出現多於一次（資料異常），API 應返回錯誤（建議 409 或 500），避免靜默更新第一筆
 
 ## 6. 前端資料流
 - 現時頁面透過 `secureFetch` 同步抓：`/api/customers` `/api/items` `/api/payments`
@@ -76,6 +98,8 @@ Owner: sam
   - 方案 B（較快）：本地更新 state 內的單一筆紀錄
 
 本 spec 建議先做 **方案 A**（減少狀態邏輯錯誤），後續需要再優化。
+
+實作上：將現有 page.tsx 的 `fetchData()` 抽成可重用 function（或 `useCallback`），PATCH success 後直接呼叫以刷新 items/payments 並重算 totals/balance/timeline。
 
 ## 7. 驗收準則
 - 在 timeline 任意一筆 Items 可以改金額；改完 totals/balance 正確更新
