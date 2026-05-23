@@ -166,7 +166,14 @@ import { updateItemCostHkdById } from "@/lib/google-sheets/api";
 export async function PATCH(request: Request, { params }: { params: { id: string } }) {
   try {
     const { id } = params;
-    const body = await request.json();
+
+    let body: any;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+
     const costHkdRaw = body?.costHkd;
 
     if (typeof costHkdRaw !== "number" || !Number.isFinite(costHkdRaw) || costHkdRaw < 0) {
@@ -200,7 +207,14 @@ import { updatePaymentAmountHkdById } from "@/lib/google-sheets/api";
 export async function PATCH(request: Request, { params }: { params: { id: string } }) {
   try {
     const { id } = params;
-    const body = await request.json();
+
+    let body: any;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+
     const amountHkdRaw = body?.amountHkd;
 
     if (typeof amountHkdRaw !== "number" || !Number.isFinite(amountHkdRaw) || amountHkdRaw < 0) {
