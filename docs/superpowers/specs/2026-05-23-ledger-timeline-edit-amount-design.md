@@ -52,7 +52,8 @@ Owner: sam
 - 金額必須為有限數字（`Number.isFinite`）
 - 不接受空值 / NaN
 - 建議規則：`>= 0`（不允許負數；正負號語意由 payment.direction / timeline side 決定）
-- 小數：建議允許，最多 2 位小數；顯示與寫入一致
+- 小數：允許，最多 2 位小數
+  - 實作建議：在送出前做 `Math.round(amount * 100) / 100`，避免 float 尾數；寫入 Sheets 時保持同一個值
 
 ## 4. API 設計
 新增兩條 Next.js route：
@@ -73,8 +74,15 @@ Owner: sam
 - Response: `{ success: true }` 或 `{ error: string }`
 
 ### 4.3 錯誤處理
+- Body 驗證失敗（缺欄位 / 非數字 / 負數）：回 400
 - 找唔到 id：回 404
+- id 重覆（資料異常）：回 409
 - Google API 失敗：回 500
+
+### 4.4 Auth / 權限（現狀確認）
+前端 `secureFetch` 會帶 `x-api-key`（`NEXT_PUBLIC_APP_API_KEY`），但現時 API routes 未見有 server-side 驗證。
+
+本功能預設跟隨現狀（即：**不新增** server-side auth gate，避免破壞既有 GET/POST）。如需加強保護，應該一次過對所有 `/api/*` routes 加同一套驗證（另開一個 task）。
 
 ## 5. Google Sheets 更新策略（避免錯行）
 **不使用 rowIndex 暫存**（避免插行/排序導致改錯行）。
@@ -105,7 +113,8 @@ Owner: sam
 - 在 timeline 任意一筆 Items 可以改金額；改完 totals/balance 正確更新
 - 在 timeline 任意一筆 Payments 可以改金額；改完 totals/balance 正確更新
 - Google Sheets 對應 cell 被更新（Items:G, Payments:C）
-- 找不到 id 時 UI 顯示錯誤
+- 找不到 id / body 錯誤時 UI 顯示錯誤
+- 確認所有 totals/balance 計算以 HKD 欄位為準（Items 用 `costHkd`、Payments 用 `amountHkd`）
 
 ## 8. 測試/驗證（最低要求）
 - 本地 `npm run build` 可過
