@@ -163,9 +163,9 @@ const rounded = Math.round(value * 100) / 100;
 import { NextResponse } from "next/server";
 import { updateItemCostHkdById } from "@/lib/google-sheets/api";
 
-export async function PATCH(request: Request, ctx: { params: Promise<{ id: string }> }) {
+export async function PATCH(request: Request, { params }: { params: { id: string } }) {
   try {
-    const { id } = await ctx.params;
+    const { id } = params;
     const body = await request.json();
     const costHkdRaw = body?.costHkd;
 
@@ -197,9 +197,9 @@ export async function PATCH(request: Request, ctx: { params: Promise<{ id: strin
 import { NextResponse } from "next/server";
 import { updatePaymentAmountHkdById } from "@/lib/google-sheets/api";
 
-export async function PATCH(request: Request, ctx: { params: Promise<{ id: string }> }) {
+export async function PATCH(request: Request, { params }: { params: { id: string } }) {
   try {
-    const { id } = await ctx.params;
+    const { id } = params;
     const body = await request.json();
     const amountHkdRaw = body?.amountHkd;
 
@@ -248,7 +248,14 @@ import { useEffect, useState } from "react";
 
 export type EditAmountPayload =
   | { kind: "item"; id: string; label: string; date: string; currentAmount: number }
-  | { kind: "payment"; id: string; label: string; date: string; currentAmount: number };
+  | {
+      kind: "payment";
+      id: string;
+      direction: "in" | "out";
+      label: string;
+      date: string;
+      currentAmount: number;
+    };
 
 export function EditAmountModal(props: {
   open: boolean;
