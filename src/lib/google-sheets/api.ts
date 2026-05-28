@@ -1,5 +1,15 @@
 import { getGoogleSheetsClient, getSheetId } from './client';
 
+export class SheetsPatchError extends Error {
+  status: 400 | 404 | 409 | 500;
+
+  constructor(status: 400 | 404 | 409 | 500, message: string) {
+    super(message);
+    this.name = 'SheetsPatchError';
+    this.status = status;
+  }
+}
+
 export interface Customer {
   id: string;
   name: string;
@@ -197,4 +207,77 @@ export async function clearCustomerHistory(customerId: string) {
   }
 
   console.log(`Clearing history for customer ${customerId}`);
+}
+
+async function findUniqueRowNumById({
+  sheetName,
+  spreadsheetId,
+  id,
+}: {
+  sheetName: 'Items' | 'Payments';
+  spreadsheetId: string;
+  id: string;
+}): Promise<number> {
+  const sheets = await getGoogleSheetsClient();
+  const response = await sheets.spreadsheets.values.get({
+    spreadsheetId,
+    range: `${sheetName}!A2:A`,
+  });
+
+  const rows = response.data.values || [];
+  const matches: number[] = [];
+
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i]?.[0] === id) {
+      matches.push(i);
+    }
+  }
+
+  if (matches.length === 0) {
+    throw new SheetsPatchError(404, `${sheetName} row not found for id: ${id}`);
+  }
+
+  if (matches.length > 1) {
+    throw new SheetsPatchError(409, `${sheetName} has multiple rows for id: ${id}`);
+  }
+
+  return matches[0] + 2;
+}
+
+export async function updateItemCostHkdById(id: string, costHkd: number) {
+  const spreadsheetId = getSheetId();
+  if (!spreadsheetId) {
+    throw new SheetsPatchError(500, 'Missing GOOGLE_SHEET_ID');
+  }
+
+  const rowNum = await findUniqueRowNumById({ sheetName: 'Items', spreadsheetId, id });
+  const sheets = await getGoogleSheetsClient();
+
+  await sheets.spreadsheets.values.update({
+    spreadsheetId,
+    range: `Items!G${rowNum}`,
+    valueInputOption: 'USER_ENTERED',
+    requestBody: {
+      values: [[costHkd]],
+    },
+  });
+}
+
+export async function updatePaymentAmountHkdById(id: string, amountHkd: number) {
+  const spreadsheetId = getSheetId();
+  if (!spreadsheetId) {
+    throw new SheetsPatchError(500, 'Missing GOOGLE_SHEET_ID');
+  }
+
+  const rowNum = await findUniqueRowNumById({ sheetName: 'Payments', spreadsheetId, id });
+  const sheets = await getGoogleSheetsClient();
+
+  await sheets.spreadsheets.values.update({
+    spreadsheetId,
+    range: `Payments!C${rowNum}`,
+    valueInputOption: 'USER_ENTERED',
+    requestBody: {
+      values: [[amountHkd]],
+    },
+  });
 }
