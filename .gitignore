@@ -24,6 +24,9 @@
 .DS_Store
 *.pem
 
+# brainstorm companion
+.superpowers/
+
 # debug
 npm-debug.log*
 yarn-debug.log*
