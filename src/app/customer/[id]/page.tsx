@@ -17,6 +17,9 @@ export default function CustomerDetail() {
   const [payments, setPayments] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingPaymentId, setUpdatingPaymentId] = useState<string | null>(null);
+  const [editingPaymentId, setEditingPaymentId] = useState<string | null>(null);
+  const [editAmount, setEditAmount] = useState<string>("");
+  const [editDirection, setEditDirection] = useState<"in" | "out">("in");
 
   const fetchData = async () => {
     if (!id) return;
@@ -48,27 +51,53 @@ export default function CustomerDetail() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  const patchPaymentDirection = async (paymentId: string, direction: "in" | "out") => {
+  const patchPayment = async (
+    paymentId: string,
+    patch: { direction?: "in" | "out"; amountHkd?: number }
+  ) => {
     setUpdatingPaymentId(paymentId);
     try {
       const res = await secureFetch(`/api/payments/${paymentId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ direction }),
+        body: JSON.stringify(patch),
       });
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         alert(data?.error || "更新失敗");
-        return;
+        return false;
       }
 
       await fetchData();
+      return true;
     } catch (e) {
       alert("更新失敗，請檢查網路連線");
+      return false;
     } finally {
       setUpdatingPaymentId(null);
     }
+  };
+
+  const startEditPayment = (tx: any) => {
+    setEditingPaymentId(tx.id);
+    setEditAmount(String(Number(tx.amountHkd) || 0));
+    setEditDirection((tx.direction as "in" | "out") || "in");
+  };
+
+  const cancelEditPayment = () => {
+    setEditingPaymentId(null);
+  };
+
+  const saveEditPayment = async (paymentId: string) => {
+    const amountHkd = Number(editAmount);
+    if (!Number.isFinite(amountHkd) || amountHkd < 0) {
+      alert("金額格式唔啱");
+      return;
+    }
+
+    const ok = await patchPayment(paymentId, { amountHkd, direction: editDirection });
+    if (ok) setEditingPaymentId(null);
   };
 
   const summary = useMemo(() => {
@@ -220,29 +249,96 @@ export default function CustomerDetail() {
                     )}
 
                     {tx.kind === "payment" && (
-                      <div className="mt-2 flex gap-2">
-                        <button
-                          disabled={updatingPaymentId === tx.id}
-                          onClick={() => patchPaymentDirection(tx.id, "in")}
-                          className={`px-3 py-2 rounded-xl text-[11px] font-black border transition-all ${
-                            tx.direction === "in"
-                              ? "bg-success/10 border-success/30 text-success"
-                              : "bg-background border-border text-muted-foreground"
-                          } ${updatingPaymentId === tx.id ? "opacity-60" : ""}`}
-                        >
-                          客比錢/物我
-                        </button>
-                        <button
-                          disabled={updatingPaymentId === tx.id}
-                          onClick={() => patchPaymentDirection(tx.id, "out")}
-                          className={`px-3 py-2 rounded-xl text-[11px] font-black border transition-all ${
-                            tx.direction === "out"
-                              ? "bg-destructive/10 border-destructive/30 text-destructive"
-                              : "bg-background border-border text-muted-foreground"
-                          } ${updatingPaymentId === tx.id ? "opacity-60" : ""}`}
-                        >
-                          我找數
-                        </button>
+                      <div className="mt-2">
+                        {editingPaymentId === tx.id ? (
+                          <div className="space-y-2">
+                            <div className="flex gap-2">
+                              <button
+                                disabled={updatingPaymentId === tx.id}
+                                onClick={() => setEditDirection("in")}
+                                className={`px-3 py-2 rounded-xl text-[11px] font-black border transition-all ${
+                                  editDirection === "in"
+                                    ? "bg-success/10 border-success/30 text-success"
+                                    : "bg-background border-border text-muted-foreground"
+                                } ${updatingPaymentId === tx.id ? "opacity-60" : ""}`}
+                              >
+                                客比錢/物我
+                              </button>
+                              <button
+                                disabled={updatingPaymentId === tx.id}
+                                onClick={() => setEditDirection("out")}
+                                className={`px-3 py-2 rounded-xl text-[11px] font-black border transition-all ${
+                                  editDirection === "out"
+                                    ? "bg-destructive/10 border-destructive/30 text-destructive"
+                                    : "bg-background border-border text-muted-foreground"
+                                } ${updatingPaymentId === tx.id ? "opacity-60" : ""}`}
+                              >
+                                我找數
+                              </button>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">金額(HKD)</span>
+                              <input
+                                className="flex-1 bg-background border-2 border-border focus:border-primary focus:ring-0 px-3 py-2 rounded-xl font-black tabular-nums"
+                                type="number"
+                                value={editAmount}
+                                onChange={(e) => setEditAmount(e.target.value)}
+                              />
+                            </div>
+
+                            <div className="flex gap-2">
+                              <button
+                                disabled={updatingPaymentId === tx.id}
+                                onClick={() => saveEditPayment(tx.id)}
+                                className="px-4 py-2 rounded-xl bg-primary text-white text-[11px] font-black"
+                              >
+                                儲存
+                              </button>
+                              <button
+                                disabled={updatingPaymentId === tx.id}
+                                onClick={cancelEditPayment}
+                                className="px-4 py-2 rounded-xl bg-background border border-border text-[11px] font-black text-muted-foreground"
+                              >
+                                取消
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex gap-2">
+                              <button
+                                disabled={updatingPaymentId === tx.id}
+                                onClick={() => patchPayment(tx.id, { direction: "in" })}
+                                className={`px-3 py-2 rounded-xl text-[11px] font-black border transition-all ${
+                                  tx.direction === "in"
+                                    ? "bg-success/10 border-success/30 text-success"
+                                    : "bg-background border-border text-muted-foreground"
+                                } ${updatingPaymentId === tx.id ? "opacity-60" : ""}`}
+                              >
+                                客比錢/物我
+                              </button>
+                              <button
+                                disabled={updatingPaymentId === tx.id}
+                                onClick={() => patchPayment(tx.id, { direction: "out" })}
+                                className={`px-3 py-2 rounded-xl text-[11px] font-black border transition-all ${
+                                  tx.direction === "out"
+                                    ? "bg-destructive/10 border-destructive/30 text-destructive"
+                                    : "bg-background border-border text-muted-foreground"
+                                } ${updatingPaymentId === tx.id ? "opacity-60" : ""}`}
+                              >
+                                我找數
+                              </button>
+                            </div>
+
+                            <button
+                              onClick={() => startEditPayment(tx)}
+                              className="text-[11px] font-black text-muted-foreground underline"
+                            >
+                              改
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

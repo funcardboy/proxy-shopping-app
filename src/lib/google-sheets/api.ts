@@ -181,28 +181,57 @@ export async function addPayment(payment: Omit<Payment, 'id'>) {
   });
 }
 
-export async function updatePaymentDirection(paymentId: string, direction: 'in' | 'out') {
+async function findPaymentRowNum(paymentId: string) {
   const sheets = await getGoogleSheetsClient();
   const spreadsheetId = getSheetId();
 
   const resp = await sheets.spreadsheets.values.get({
     spreadsheetId,
-    range: 'Payments!A2:H',
+    range: "Payments!A2:H",
   });
 
   const rows = resp.data.values || [];
-  const idx = rows.findIndex((row) => row?.[0] === paymentId);
+  const idx = rows.findIndex((row) => String(row?.[0] ?? "").trim() === String(paymentId).trim());
   if (idx === -1) {
     throw new Error(`Payment not found: ${paymentId}`);
   }
 
-  const rowNum = idx + 2;
+  return { sheets, spreadsheetId, rowNum: idx + 2 };
+}
+
+export async function updatePaymentDirection(paymentId: string, direction: "in" | "out") {
+  const { sheets, spreadsheetId, rowNum } = await findPaymentRowNum(paymentId);
   await sheets.spreadsheets.values.update({
     spreadsheetId,
     range: `Payments!H${rowNum}`,
-    valueInputOption: 'USER_ENTERED',
+    valueInputOption: "USER_ENTERED",
     requestBody: { values: [[direction]] },
   });
+}
+
+export async function updatePaymentFields(
+  paymentId: string,
+  patch: { direction?: "in" | "out"; amountHkd?: number }
+) {
+  const { sheets, spreadsheetId, rowNum } = await findPaymentRowNum(paymentId);
+
+  if (patch.amountHkd !== undefined) {
+    await sheets.spreadsheets.values.update({
+      spreadsheetId,
+      range: `Payments!C${rowNum}`,
+      valueInputOption: "USER_ENTERED",
+      requestBody: { values: [[patch.amountHkd]] },
+    });
+  }
+
+  if (patch.direction) {
+    await sheets.spreadsheets.values.update({
+      spreadsheetId,
+      range: `Payments!H${rowNum}`,
+      valueInputOption: "USER_ENTERED",
+      requestBody: { values: [[patch.direction]] },
+    });
+  }
 }
 
 export async function clearCustomerHistory(customerId: string) {
