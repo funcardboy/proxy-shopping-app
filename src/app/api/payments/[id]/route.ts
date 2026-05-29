@@ -3,24 +3,28 @@ import { updatePaymentDirection } from '@/lib/google-sheets/api';
 
 export async function PATCH(
   request: Request,
-  { params }: { params: { id: string } }
+  context: { params: Promise<{ id: string }> }
 ) {
   try {
+    // Next.js 16: dynamic route params may be a Promise
+    const { id } = await context.params;
+
     const body = await request.json().catch(() => ({}));
     const direction = body?.direction;
 
-    if (direction !== 'in' && direction !== 'out') {
+    if (direction !== "in" && direction !== "out") {
       return NextResponse.json(
         { error: "Invalid direction. Expected 'in' or 'out'." },
         { status: 400 }
       );
     }
 
-    await updatePaymentDirection(params.id, direction);
+    await updatePaymentDirection(id, direction);
     return NextResponse.json({ success: true });
   } catch (error: any) {
+    console.error(error);
     return NextResponse.json(
-      { error: 'Failed to update payment direction' },
+      { error: error?.message || "Failed to update payment direction" },
       { status: 500 }
     );
   }
