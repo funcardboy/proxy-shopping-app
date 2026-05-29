@@ -21,6 +21,13 @@ export default function CustomerDetail() {
   const [editAmount, setEditAmount] = useState<string>("");
   const [editDirection, setEditDirection] = useState<"in" | "out">("in");
 
+  const [updatingItemId, setUpdatingItemId] = useState<string | null>(null);
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [editItemCurrency, setEditItemCurrency] = useState<"JPY" | "HKD">("JPY");
+  const [editCostJpy, setEditCostJpy] = useState<string>("");
+  const [editExchangeRate, setEditExchangeRate] = useState<string>("");
+  const [editCostHkd, setEditCostHkd] = useState<string>("");
+
   const fetchData = async () => {
     if (!id) return;
     setLoading(true);
@@ -85,6 +92,85 @@ export default function CustomerDetail() {
     setEditDirection((tx.direction as "in" | "out") || "in");
   };
 
+  const patchItem = async (
+    itemId: string,
+    payload:
+      | { currency: "JPY"; costJpy: number; exchangeRate: number }
+      | { currency: "HKD"; costHkd: number }
+  ) => {
+    setUpdatingItemId(itemId);
+    try {
+      const res = await secureFetch(`/api/items/${itemId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert(data?.error || "更新失敗");
+        return false;
+      }
+
+      await fetchData();
+      return true;
+    } catch (e) {
+      alert("更新失敗，請檢查網路連線");
+      return false;
+    } finally {
+      setUpdatingItemId(null);
+    }
+  };
+
+  const startEditItem = (tx: any) => {
+    setEditingItemId(tx.id);
+
+    const costJpy = Number(tx.costJpy) || 0;
+    const exchangeRate = Number(tx.exchangeRate) || 0;
+    const costHkd = Number(tx.amountHkd) || 0;
+
+    if (costJpy > 0) {
+      setEditItemCurrency("JPY");
+      setEditCostJpy(String(costJpy));
+      setEditExchangeRate(String(exchangeRate || 0.052));
+      setEditCostHkd(String(costHkd));
+    } else {
+      setEditItemCurrency("HKD");
+      setEditCostHkd(String(costHkd));
+      setEditCostJpy("0");
+      setEditExchangeRate("1");
+    }
+  };
+
+  const cancelEditItem = () => setEditingItemId(null);
+
+  const saveEditItem = async (itemId: string) => {
+    if (editItemCurrency === "HKD") {
+      const costHkd = Number(editCostHkd);
+      if (!Number.isFinite(costHkd) || costHkd < 0) {
+        alert("金額格式唔啱");
+        return;
+      }
+      const ok = await patchItem(itemId, { currency: "HKD", costHkd });
+      if (ok) setEditingItemId(null);
+      return;
+    }
+
+    const costJpy = Number(editCostJpy);
+    const exchangeRate = Number(editExchangeRate);
+    if (!Number.isFinite(costJpy) || costJpy < 0) {
+      alert("JPY 金額格式唔啱");
+      return;
+    }
+    if (!Number.isFinite(exchangeRate) || exchangeRate <= 0) {
+      alert("匯率格式唔啱");
+      return;
+    }
+
+    const ok = await patchItem(itemId, { currency: "JPY", costJpy, exchangeRate });
+    if (ok) setEditingItemId(null);
+  };
+
   const cancelEditPayment = () => {
     setEditingPaymentId(null);
   };
@@ -139,6 +225,8 @@ export default function CustomerDetail() {
         note: i.description,
         amountHkd: costHkd,
         side: "sam",
+        costJpy,
+        exchangeRate,
         breakdown:
           costJpy > 0
             ? `¥${costJpy.toLocaleString()} @ ${exchangeRate} = HKD ${costHkd.toLocaleString(undefined, {
@@ -246,6 +334,84 @@ export default function CustomerDetail() {
                     <div className="font-bold text-sm truncate">{tx.note}</div>
                     {tx.kind === "item" && tx.breakdown && (
                       <div className="text-[10px] font-bold text-muted-foreground mt-1 tabular-nums">{tx.breakdown}</div>
+                    )}
+
+                    {tx.kind === "item" && (
+                      <div className="mt-2">
+                        {editingItemId === tx.id ? (
+                          <div className="space-y-2">
+                            {editItemCurrency === "JPY" ? (
+                              <>
+                                <div className="grid grid-cols-2 gap-2">
+                                  <div className="space-y-1">
+                                    <div className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">JPY</div>
+                                    <input
+                                      className="w-full bg-background border-2 border-border focus:border-primary focus:ring-0 px-3 py-2 rounded-xl font-black tabular-nums"
+                                      type="number"
+                                      value={editCostJpy}
+                                      onChange={(e) => setEditCostJpy(e.target.value)}
+                                    />
+                                  </div>
+                                  <div className="space-y-1">
+                                    <div className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">匯率</div>
+                                    <input
+                                      className="w-full bg-background border-2 border-border focus:border-primary focus:ring-0 px-3 py-2 rounded-xl font-black tabular-nums"
+                                      type="number"
+                                      step="0.0001"
+                                      value={editExchangeRate}
+                                      onChange={(e) => setEditExchangeRate(e.target.value)}
+                                    />
+                                  </div>
+                                </div>
+                                <div className="text-[10px] font-bold text-muted-foreground tabular-nums px-1">
+                                  ≈ HKD {(Number(editCostJpy || 0) * Number(editExchangeRate || 0)).toLocaleString(undefined, {
+                                    maximumFractionDigits: 2,
+                                  })}
+                                </div>
+                              </>
+                            ) : (
+                              <div className="space-y-1">
+                                <div className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">金額(HKD)</div>
+                                <input
+                                  className="w-full bg-background border-2 border-border focus:border-primary focus:ring-0 px-3 py-2 rounded-xl font-black tabular-nums"
+                                  type="number"
+                                  value={editCostHkd}
+                                  onChange={(e) => setEditCostHkd(e.target.value)}
+                                />
+                              </div>
+                            )}
+
+                            <div className="flex gap-2">
+                              <button
+                                disabled={updatingItemId === tx.id}
+                                onClick={() => saveEditItem(tx.id)}
+                                className="px-4 py-2 rounded-xl bg-primary text-white text-[11px] font-black"
+                              >
+                                儲存
+                              </button>
+                              <button
+                                disabled={updatingItemId === tx.id}
+                                onClick={cancelEditItem}
+                                className="px-4 py-2 rounded-xl bg-background border border-border text-[11px] font-black text-muted-foreground"
+                              >
+                                取消
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="text-[10px] font-bold text-muted-foreground">
+                              {tx.costJpy > 0 ? "可改 ¥ + 匯率" : "可改 HKD"}
+                            </div>
+                            <button
+                              onClick={() => startEditItem(tx)}
+                              className="text-[11px] font-black text-muted-foreground underline"
+                            >
+                              改
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     )}
 
                     {tx.kind === "payment" && (

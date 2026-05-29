@@ -181,6 +181,67 @@ export async function addPayment(payment: Omit<Payment, 'id'>) {
   });
 }
 
+async function findItemRowNum(itemId: string) {
+  const sheets = await getGoogleSheetsClient();
+  const spreadsheetId = getSheetId();
+
+  const resp = await sheets.spreadsheets.values.get({
+    spreadsheetId,
+    range: "Items!A2:J",
+  });
+
+  const rows = resp.data.values || [];
+  const idx = rows.findIndex((row) => String(row?.[0] ?? "").trim() === String(itemId).trim());
+  if (idx === -1) {
+    throw new Error(`Item not found: ${itemId}`);
+  }
+
+  return { sheets, spreadsheetId, rowNum: idx + 2 };
+}
+
+export async function updateItemFields(
+  itemId: string,
+  patch:
+    | { currency: "JPY"; costJpy: number; exchangeRate: number }
+    | { currency: "HKD"; costHkd: number }
+) {
+  const { sheets, spreadsheetId, rowNum } = await findItemRowNum(itemId);
+
+  if (patch.currency === "HKD") {
+    const costHkd = Number(patch.costHkd);
+    if (!Number.isFinite(costHkd) || costHkd < 0) {
+      throw new Error("Invalid costHkd");
+    }
+
+    // Store HKD-only entry as: costJpy=0, exchangeRate=1, costHkd=<input>
+    await sheets.spreadsheets.values.update({
+      spreadsheetId,
+      range: `Items!E${rowNum}:G${rowNum}`,
+      valueInputOption: "USER_ENTERED",
+      requestBody: { values: [[0, 1, costHkd]] },
+    });
+
+    return;
+  }
+
+  const costJpy = Number(patch.costJpy);
+  const exchangeRate = Number(patch.exchangeRate);
+  if (!Number.isFinite(costJpy) || costJpy < 0) {
+    throw new Error("Invalid costJpy");
+  }
+  if (!Number.isFinite(exchangeRate) || exchangeRate <= 0) {
+    throw new Error("Invalid exchangeRate");
+  }
+
+  const costHkd = costJpy * exchangeRate;
+  await sheets.spreadsheets.values.update({
+    spreadsheetId,
+    range: `Items!E${rowNum}:G${rowNum}`,
+    valueInputOption: "USER_ENTERED",
+    requestBody: { values: [[costJpy, exchangeRate, costHkd]] },
+  });
+}
+
 async function findPaymentRowNum(paymentId: string) {
   const sheets = await getGoogleSheetsClient();
   const spreadsheetId = getSheetId();
