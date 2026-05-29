@@ -104,27 +104,56 @@ export async function addCustomer(customer: Omit<Customer, 'id' | 'createdAt'>) 
   });
 }
 
-export async function addItem(item: Omit<Item, 'id' | 'costHkd'>) {
+type AddItemCommon = {
+  customerId: string;
+  description: string;
+  imageUrl: string;
+  status: Item["status"];
+  purchaseDate: string;
+  currency?: "JPY" | "HKD";
+};
+
+export type AddItemInput =
+  | (AddItemCommon & { currency?: "JPY"; costJpy: number; exchangeRate: number })
+  | (AddItemCommon & { currency: "HKD"; costHkd: number });
+
+export async function addItem(item: AddItemInput | any) {
   const sheets = await getGoogleSheetsClient();
   const id = crypto.randomUUID();
-  const costHkd = item.costJpy * item.exchangeRate;
-  
+
+  const currency: "JPY" | "HKD" = item?.currency === "HKD" ? "HKD" : "JPY";
+
+  let costJpy = 0;
+  let exchangeRate = 1;
+  let costHkd = 0;
+
+  if (currency === "HKD") {
+    // Store HKD-only entry as: costJpy=0, exchangeRate=1, costHkd=<input>
+    costHkd = Number(item?.costHkd ?? 0);
+  } else {
+    costJpy = Number(item?.costJpy ?? 0);
+    exchangeRate = Number(item?.exchangeRate ?? 0);
+    costHkd = costJpy * exchangeRate;
+  }
+
   await sheets.spreadsheets.values.append({
     spreadsheetId: getSheetId(),
-    range: 'Items!A:I',
-    valueInputOption: 'USER_ENTERED',
+    range: "Items!A:I",
+    valueInputOption: "USER_ENTERED",
     requestBody: {
-      values: [[
-        id, 
-        item.customerId, 
-        item.description, 
-        item.imageUrl, 
-        item.costJpy, 
-        item.exchangeRate, 
-        costHkd, 
-        item.status, 
-        item.purchaseDate
-      ]],
+      values: [
+        [
+          id,
+          item.customerId,
+          item.description,
+          item.imageUrl,
+          costJpy,
+          exchangeRate,
+          costHkd,
+          item.status,
+          item.purchaseDate,
+        ],
+      ],
     },
   });
 }
@@ -149,6 +178,30 @@ export async function addPayment(payment: Omit<Payment, 'id'>) {
         payment.direction || 'in'
       ]],
     },
+  });
+}
+
+export async function updatePaymentDirection(paymentId: string, direction: 'in' | 'out') {
+  const sheets = await getGoogleSheetsClient();
+  const spreadsheetId = getSheetId();
+
+  const resp = await sheets.spreadsheets.values.get({
+    spreadsheetId,
+    range: 'Payments!A2:H',
+  });
+
+  const rows = resp.data.values || [];
+  const idx = rows.findIndex((row) => row?.[0] === paymentId);
+  if (idx === -1) {
+    throw new Error(`Payment not found: ${paymentId}`);
+  }
+
+  const rowNum = idx + 2;
+  await sheets.spreadsheets.values.update({
+    spreadsheetId,
+    range: `Payments!H${rowNum}`,
+    valueInputOption: 'USER_ENTERED',
+    requestBody: { values: [[direction]] },
   });
 }
 
