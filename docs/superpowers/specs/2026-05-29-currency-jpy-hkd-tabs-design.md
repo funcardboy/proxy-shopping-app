@@ -1,11 +1,14 @@
-# Spec (Design) — HKD/JPY 入帳 + 匯率方向 + 結餘/流水 Tabs
+# Spec (Design) — JPY 價格/匯率顯示 + 單據內切換「客比錢/物我 ↔ 我找數」+ 結餘/流水 Tabs
 
 Date: 2026-05-29
 
 ## 背景 / 目標
 Sam 想要 3 件事：
 1) 當輸入貨幣係 JPY（日元），UI 同時顯示：JPY 價錢 + 匯率（同換算後 HKD）。
-2) 除咗可以輸入 HKD，亦要可以輸入 JPY；當選 JPY 時要可改匯率「數值」同「方向」。
+2) 喺「張單」（客戶頁流水卡片）入面，提供切換：
+   - **客比錢/物我**（Payment direction = `in`）
+   - **我找數 / 我還錢比客**（Payment direction = `out`）
+   （即：單據內可改「交易方向/類型」）
 3) UI/UX：例如用分頁（Tabs）去睇結餘/流水，減少資訊混埋一堆。
 
 ## 方案選擇
@@ -24,24 +27,21 @@ Sam 想要 3 件事：
   - exchangeRate = 1
   - costHkd = 輸入的 HKD
 
-> 註：因為 schema 不存 currency/rate_direction，所以「方向」只用於 UI 換算輸入；落地時一定 normalize 成 `JPY -> HKD` 的倍率（exchangeRate）。
+> 註：本次「方向」指 **Payments 的 direction（in/out）**；匯率只需記錄 `JPY -> HKD` 的倍率（exchangeRate）。
 
 ## UX / 畫面行為
 ### A) 新增貨品（/add-item）
-**新增「匯率方向」切換**：
-- `1 JPY = X HKD`（預設）
-- `1 HKD = X JPY`
+**目標：**當 Currency = JPY 時，除咗輸入 JPY 外，仲要清楚睇到匯率同換算後 HKD。
 
 **輸入規則：**
 - Currency = JPY：
-  - 顯示：JPY 金額欄 + 匯率欄 + 方向 toggle
-  - UI 即時顯示：換算後 HKD（只係顯示，不一定要新增欄位）
-  - 寫入 Sheets 時：把方向 normalize 成 `JPY->HKD`：
-    - 若方向係 `1 JPY = r HKD`：exchangeRate = r
-    - 若方向係 `1 HKD = r JPY`：exchangeRate = 1 / r
+  - 顯示：JPY 金額欄 + 匯率欄（可改）
+  - UI 即時顯示：換算後 HKD（純顯示）
+  - 寫入 Sheets：exchangeRate 記錄為 `JPY -> HKD` 倍率；costHkd = costJpy * exchangeRate
 - Currency = HKD：
-  - 顯示：HKD 金額欄（可沿用 cost input），匯率/方向 hidden 或 disabled
-  - 寫入：exchangeRate=1, costHkd=HKD, costJpy=0
+  - 顯示：HKD 金額欄
+  - 匯率欄 disabled/hidden
+  - 寫入 Sheets：exchangeRate=1, costHkd=HKD, costJpy=0
 
 ### B) 客戶詳情（/customer/[id]）
 加 Tabs：
@@ -52,14 +52,19 @@ Sam 想要 3 件事：
 - Items（我幫客買野）：
   - 主金額以 HKD 顯示（保持全站結餘一致用 HKD）
   - 若 costJpy > 0：在 note/副標顯示 `¥{costJpy} @ {exchangeRate} = HKD {costHkd}`
+- Payments（資金/物資往來）：
+  - 每張單顯示方向 badge：`客比錢/物我 (in)` 或 `我找數 (out)`
+  - 提供一個「改」/toggle，允許喺卡片內切換 in/out
+  - 切換後即時 PATCH 儲存，並重新 fetch 更新結餘/流水
 
 ### C) Dashboard（/）
 暫時唔做大改，只維持原本 HKD 結餘計算。
 
 ## 成功標準 / 驗收
-- 新增貨品：選 JPY 時，畫面可見 JPY + 匯率 + 方向；提交後 Sheets 寫入的 costHkd 正確。
+- 新增貨品：選 JPY 時，畫面可見 JPY + 匯率 +（顯示）換算後 HKD；提交後 Sheets 寫入的 costHkd 正確。
 - 新增貨品：選 HKD 時，只輸入 HKD 都可以提交，寫入 costHkd 正確。
 - 客戶頁：有 Tabs，結餘同流水分開；流水 item 可見 JPY breakdown（如適用）。
+- 客戶頁：Payments 單據可喺卡片內切換 `客比錢/物我(in)` ↔ `我找數(out)`，儲存後結餘/流水即時更新。
 
 ## 非目標
 - 不做 Sheets 欄位改動 / 不做 migrate。
