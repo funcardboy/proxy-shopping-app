@@ -96,26 +96,31 @@ export default function AddItem() {
     setLoading(true);
     try {
       let finalImageUrl = formData.imageUrl;
-      
+
       // Upload to Drive ONLY if a new file was picked
       if (pendingFile) {
         finalImageUrl = await uploadToDrive(pendingFile);
       }
 
       for (const item of items) {
+        const basePayload: any = {
+          customerId: formData.customerId,
+          description: item.name,
+          imageUrl: finalImageUrl,
+          currency: formData.currency,
+          status: formData.status,
+          purchaseDate: formData.purchaseDate,
+        };
+
+        const payload =
+          formData.currency === "HKD"
+            ? { ...basePayload, costHkd: item.price }
+            : { ...basePayload, costJpy: item.price, exchangeRate: Number(formData.exchangeRate) };
+
         await secureFetch("/api/items", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            customerId: formData.customerId,
-            description: item.name,
-            imageUrl: finalImageUrl,
-            currency: formData.currency,
-            costJpy: item.price,
-            exchangeRate: formData.currency === "HKD" ? 1 : Number(formData.exchangeRate),
-            status: formData.status,
-            purchaseDate: formData.purchaseDate,
-          }),
+          body: JSON.stringify(payload),
         });
       }
       setSubmitted(true);
@@ -140,6 +145,9 @@ export default function AddItem() {
   }
 
   const selectedCount = detectedItems.filter(i => i.selected).length;
+  const exchangeRate = Number(formData.exchangeRate || 0);
+  const hkdPreview = (amount: number) =>
+    formData.currency === "JPY" ? amount * exchangeRate : amount;
 
   return (
     <main className="min-h-screen bg-background pb-32">
@@ -262,18 +270,25 @@ export default function AddItem() {
                         }}
                       />
                     </div>
-                    <div className="flex items-center gap-1 font-black tabular-nums text-primary">
-                      <span className="text-[10px] opacity-40">{formData.currency}</span>
-                      <input 
-                        className="w-16 bg-transparent border-none p-0 text-right font-black focus:ring-0"
-                        type="number"
-                        value={item.price}
-                        onChange={(e) => {
-                          const newItems = [...detectedItems];
-                          newItems[idx].price = Number(e.target.value);
-                          setDetectedItems(newItems);
-                        }}
-                      />
+                    <div className="text-right">
+                      <div className="flex items-center justify-end gap-1 font-black tabular-nums text-primary">
+                        <span className="text-[10px] opacity-40">{formData.currency}</span>
+                        <input
+                          className="w-16 bg-transparent border-none p-0 text-right font-black focus:ring-0"
+                          type="number"
+                          value={item.price}
+                          onChange={(e) => {
+                            const newItems = [...detectedItems];
+                            newItems[idx].price = Number(e.target.value);
+                            setDetectedItems(newItems);
+                          }}
+                        />
+                      </div>
+                      {formData.currency === "JPY" && (
+                        <div className="text-[10px] font-bold text-muted-foreground tabular-nums">
+                          ≈ HKD {hkdPreview(item.price).toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -294,14 +309,22 @@ export default function AddItem() {
                 value={formData.description}
                 onChange={(e) => setFormData({ ...formData, description: e.target.value })}
               />
-              <input
-                className="w-full bg-background border-2 border-border focus:border-primary focus:ring-0 p-4 rounded-2xl font-bold transition-all text-sm"
-                type="number"
-                inputMode="decimal"
-                placeholder={`成本金額 (${formData.currency})`}
-                value={formData.cost}
-                onChange={(e) => setFormData({ ...formData, cost: e.target.value })}
-              />
+              <div className="space-y-1.5">
+                <input
+                  className="w-full bg-background border-2 border-border focus:border-primary focus:ring-0 p-4 rounded-2xl font-bold transition-all text-sm"
+                  type="number"
+                  inputMode="decimal"
+                  placeholder={`成本金額 (${formData.currency})`}
+                  value={formData.cost}
+                  onChange={(e) => setFormData({ ...formData, cost: e.target.value })}
+                />
+                {formData.currency === "JPY" && formData.cost && (
+                  <div className="text-[10px] font-bold text-muted-foreground tabular-nums px-1">
+                    ≈ HKD {hkdPreview(Number(formData.cost)).toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                    <span className="opacity-60">（匯率 {exchangeRate || 0}）</span>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
