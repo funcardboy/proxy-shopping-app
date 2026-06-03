@@ -243,8 +243,16 @@ export default function AddItem() {
           {detectedItems.length > 0 && (
             <div className="mt-6 space-y-4 animate-in slide-in-from-top duration-500">
               <div className="flex items-center justify-between px-1">
-                <h3 className="text-xs font-black uppercase tracking-widest text-muted-foreground">識別清單 ({detectedItems.length})</h3>
-                <button onClick={() => setDetectedItems([])} className="text-[10px] font-bold text-destructive uppercase">清除全部</button>
+                <h3 className="text-xs font-black uppercase tracking-widest text-muted-foreground">貨品清單 ({detectedItems.length})</h3>
+                <div className="flex gap-4">
+                  <button 
+                    onClick={() => setDetectedItems([...detectedItems, { name: "", price: 0, selected: true }])}
+                    className="text-[10px] font-bold text-primary uppercase"
+                  >
+                    + 新增一行
+                  </button>
+                  <button onClick={() => setDetectedItems([])} className="text-[10px] font-bold text-destructive uppercase">清除全部</button>
+                </div>
               </div>
               <div className="bg-card border border-border rounded-2xl overflow-hidden divide-y divide-border shadow-sm">
                 {detectedItems.map((item, idx) => (
@@ -300,31 +308,17 @@ export default function AddItem() {
         {/* SECTION 3: Manual Entry (Alternative) */}
         {!previewUrl && (
           <div className="bg-muted/40 p-6 rounded-3xl border border-dashed border-border mb-8">
-            <h3 className="text-xs font-black uppercase tracking-widest text-muted-foreground mb-4 text-center">或手動新增單件</h3>
-            <div className="space-y-4">
-               <input
-                className="w-full bg-background border-2 border-border focus:border-primary focus:ring-0 p-4 rounded-2xl font-bold transition-all placeholder:text-muted-foreground/40 text-sm"
-                type="text"
-                placeholder="貨品描述 (例如: 日本藥妝)"
-                value={formData.description}
-                onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-              />
-              <div className="space-y-1.5">
-                <input
-                  className="w-full bg-background border-2 border-border focus:border-primary focus:ring-0 p-4 rounded-2xl font-bold transition-all text-sm"
-                  type="number"
-                  inputMode="decimal"
-                  placeholder={`成本金額 (${formData.currency})`}
-                  value={formData.cost}
-                  onChange={(e) => setFormData({ ...formData, cost: e.target.value })}
-                />
-                {formData.currency === "JPY" && formData.cost && (
-                  <div className="text-[10px] font-bold text-muted-foreground tabular-nums px-1">
-                    ≈ HKD {hkdPreview(Number(formData.cost)).toLocaleString(undefined, { maximumFractionDigits: 2 })}
-                    <span className="opacity-60">（匯率 {exchangeRate || 0}）</span>
-                  </div>
-                )}
-              </div>
+            <h3 className="text-xs font-black uppercase tracking-widest text-muted-foreground mb-4 text-center">或手動新增</h3>
+            <div className="flex justify-center">
+              <button
+                onClick={() => {
+                  setDetectedItems([{ name: "", price: 0, selected: true }]);
+                  setPreviewUrl("manual"); // dummy preview to show list
+                }}
+                className="bg-card border-2 border-border p-4 rounded-2xl font-bold text-sm active:scale-95 transition-all"
+              >
+                + 建立手動清單
+              </button>
             </div>
           </div>
         )}
