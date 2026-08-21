@@ -85,18 +85,22 @@ export default function Dashboard() {
           <p className="text-muted-foreground">對帳、清數、一目了然</p>
         </header>
 
-        <section className="grid grid-cols-3 gap-3 mb-8">
+        <section className="grid grid-cols-2 gap-3 mb-8">
           <Link href="/add-customer" className="flex flex-col items-center justify-center gap-2 p-4 bg-card border border-border rounded-xl shadow-sm active:scale-95 transition-transform">
              <span className="text-lg">👤</span>
             <span className="text-xs font-bold">新客戶</span>
           </Link>
+          <Link href="/split-order" className="flex flex-col items-center justify-center gap-2 p-4 bg-primary/10 border-2 border-primary rounded-xl shadow-sm active:scale-95 transition-transform">
+            <span className="text-lg">✂️</span>
+            <span className="text-xs font-bold text-primary">訂單分單</span>
+          </Link>
           <Link href="/add-item" className="flex flex-col items-center justify-center gap-2 p-4 bg-card border border-border rounded-xl shadow-sm active:scale-95 transition-transform">
             <span className="text-lg">🛍️</span>
-            <span className="text-xs font-bold text-center">1.我幫客買野<br/>(客欠我)</span>
+            <span className="text-xs font-bold text-center">幫我買<br/>(客欠我)</span>
           </Link>
           <Link href="/add-payment" className="flex flex-col items-center justify-center gap-2 p-4 bg-card border border-border rounded-xl shadow-sm active:scale-95 transition-transform">
             <span className="text-lg">🔄</span>
-            <span className="text-xs font-bold text-center">2,3,4 資金/物資<br/>往來</span>
+            <span className="text-xs font-bold text-center">資金/物資<br/>往來</span>
           </Link>
         </section>
 
