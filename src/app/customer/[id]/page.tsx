@@ -4,17 +4,47 @@ import { secureFetch } from "@/lib/fetcher";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import type { Customer, Item, Payment } from "@/lib/google-sheets/api";
+import { parseItemDescription } from "@/lib/item-tags";
+import { calculateCustomerBalance, formatBalanceText, formatHkd } from "@/lib/ledger";
 
 type TabKey = "summary" | "timeline";
 
+type TimelineTx =
+  | {
+      kind: "item";
+      id: string;
+      label: string;
+      date: string;
+      note: string;
+      orderNumber: string | null;
+      batchId: string | null;
+      batchTitle: string | null;
+      amountHkd: number;
+      side: "sam";
+      costJpy: number;
+      exchangeRate: number;
+      breakdown: string | null;
+    }
+  | {
+      kind: "payment";
+      id: string;
+      direction: "in" | "out";
+      label: string;
+      date: string;
+      note: string;
+      amountHkd: number;
+      side: "cust" | "sam";
+    };
+
 export default function CustomerDetail() {
-  const params = useParams() as any;
+  const params = useParams() as { id?: string };
   const id = params?.id as string;
 
   const [tab, setTab] = useState<TabKey>("summary");
-  const [customer, setCustomer] = useState<any>(null);
-  const [items, setItems] = useState<any[]>([]);
-  const [payments, setPayments] = useState<any[]>([]);
+  const [customer, setCustomer] = useState<Customer | null>(null);
+  const [items, setItems] = useState<Item[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingPaymentId, setUpdatingPaymentId] = useState<string | null>(null);
   const [editingPaymentId, setEditingPaymentId] = useState<string | null>(null);
@@ -30,7 +60,6 @@ export default function CustomerDetail() {
 
   const fetchData = async () => {
     if (!id) return;
-    setLoading(true);
     try {
       const [custRes, itemRes, payRes] = await Promise.all([
         secureFetch(`/api/customers`),
@@ -38,14 +67,14 @@ export default function CustomerDetail() {
         secureFetch(`/api/payments`),
       ]);
 
-      const customers = await custRes.json();
-      setCustomer(customers.find((c: any) => c.id === id));
+      const customers: Customer[] = await custRes.json();
+      setCustomer((Array.isArray(customers) ? customers : []).find((c) => c.id === id) || null);
 
-      const allItems = await itemRes.json();
-      setItems(allItems.filter((i: any) => i.customerId === id));
+      const allItems: Item[] = await itemRes.json();
+      setItems((Array.isArray(allItems) ? allItems : []).filter((i) => i.customerId === id));
 
-      const allPayments = await payRes.json();
-      setPayments(allPayments.filter((p: any) => p.customerId === id));
+      const allPayments: Payment[] = await payRes.json();
+      setPayments((Array.isArray(allPayments) ? allPayments : []).filter((p) => p.customerId === id));
     } catch (error) {
       console.error(error);
     } finally {
@@ -54,8 +83,32 @@ export default function CustomerDetail() {
   };
 
   useEffect(() => {
-    fetchData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (!id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [custRes, itemRes, payRes] = await Promise.all([
+          secureFetch(`/api/customers`),
+          secureFetch(`/api/items`),
+          secureFetch(`/api/payments`),
+        ]);
+        if (cancelled) return;
+        const customers: Customer[] = await custRes.json();
+        const allItems: Item[] = await itemRes.json();
+        const allPayments: Payment[] = await payRes.json();
+        if (cancelled) return;
+        setCustomer((Array.isArray(customers) ? customers : []).find((c) => c.id === id) || null);
+        setItems((Array.isArray(allItems) ? allItems : []).filter((i) => i.customerId === id));
+        setPayments((Array.isArray(allPayments) ? allPayments : []).filter((p) => p.customerId === id));
+      } catch (error) {
+        console.error(error);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [id]);
 
   const patchPayment = async (
@@ -78,7 +131,7 @@ export default function CustomerDetail() {
 
       await fetchData();
       return true;
-    } catch (e) {
+    } catch {
       alert("更新失敗，請檢查網路連線");
       return false;
     } finally {
@@ -86,10 +139,10 @@ export default function CustomerDetail() {
     }
   };
 
-  const startEditPayment = (tx: any) => {
+  const startEditPayment = (tx: Extract<TimelineTx, { kind: "payment" }>) => {
     setEditingPaymentId(tx.id);
     setEditAmount(String(Number(tx.amountHkd) || 0));
-    setEditDirection((tx.direction as "in" | "out") || "in");
+    setEditDirection(tx.direction || "in");
   };
 
   const patchItem = async (
@@ -114,7 +167,7 @@ export default function CustomerDetail() {
 
       await fetchData();
       return true;
-    } catch (e) {
+    } catch {
       alert("更新失敗，請檢查網路連線");
       return false;
     } finally {
@@ -122,7 +175,7 @@ export default function CustomerDetail() {
     }
   };
 
-  const startEditItem = (tx: any) => {
+  const startEditItem = (tx: Extract<TimelineTx, { kind: "item" }>) => {
     setEditingItemId(tx.id);
 
     const costJpy = Number(tx.costJpy) || 0;
@@ -186,52 +239,36 @@ export default function CustomerDetail() {
     if (ok) setEditingPaymentId(null);
   };
 
-  const summary = useMemo(() => {
-    const samBuyForCust = items.reduce((sum, i) => sum + (Number(i.costHkd) || 0), 0);
-    const samPayToCust = payments
-      .filter((p) => p.direction === "out")
-      .reduce((sum, p) => sum + (Number(p.amountHkd) || 0), 0);
-    const custToSam = payments
-      .filter((p) => p.direction === "in")
-      .reduce((sum, p) => sum + (Number(p.amountHkd) || 0), 0);
+  const summary = useMemo(
+    () => calculateCustomerBalance(id, items, payments),
+    [id, items, payments]
+  );
 
-    const totalOwedByCust = samBuyForCust + samPayToCust;
-    const totalOwedBySam = custToSam;
-    const balance = totalOwedByCust - totalOwedBySam;
-
-    return {
-      samBuyForCust,
-      samPayToCust,
-      custToSam,
-      totalOwedByCust,
-      totalOwedBySam,
-      balance,
-    };
-  }, [items, payments]);
-
-  const timeline = useMemo(() => {
-    const txs: any[] = [];
+  const timeline = useMemo<TimelineTx[]>(() => {
+    const txs: TimelineTx[] = [];
 
     for (const i of items) {
       const costJpy = Number(i.costJpy) || 0;
       const exchangeRate = Number(i.exchangeRate) || 0;
       const costHkd = Number(i.costHkd) || 0;
+      const parsed = parseItemDescription(i.description);
 
       txs.push({
         kind: "item",
         id: i.id,
-        label: "我幫客買野",
+        label: parsed.type === "shipping" ? "📦 分攤運費" : "🛍️ 我幫客買嘢",
         date: i.purchaseDate,
-        note: i.description,
+        note: parsed.cleanDescription || i.description,
+        orderNumber: parsed.orderNumber || null,
+        batchId: parsed.batchId || parsed.linkedOrderBatchId || null,
+        batchTitle: parsed.batchTitle || null,
         amountHkd: costHkd,
         side: "sam",
         costJpy,
         exchangeRate,
         breakdown:
           costJpy > 0
-            ? `¥${costJpy.toLocaleString()} @ ${exchangeRate} = HKD ${costHkd.toLocaleString(undefined, {
-                maximumFractionDigits: 2,
-              })}`
+            ? `¥${costJpy.toLocaleString()} @ ${exchangeRate} = HKD ${formatHkd(costHkd)}`
             : null,
       });
     }
@@ -244,7 +281,12 @@ export default function CustomerDetail() {
         kind: "payment",
         id: p.id,
         direction,
-        label: direction === "in" ? "客比錢/物我" : "我找數",
+        label:
+          direction === "in"
+            ? p.method === "客幫我買"
+              ? "🛒 客幫我買嘢"
+              : "💰 客俾錢／幫我買"
+            : "💸 我找數俾客",
         date: p.paymentDate,
         note: p.note,
         amountHkd,
@@ -265,22 +307,18 @@ export default function CustomerDetail() {
         : "border-border bg-card";
 
   return (
-    <main className="min-h-screen bg-background p-6">
+    <main className="min-h-screen bg-background p-6 pb-20">
       <div className="max-w-lg mx-auto">
         <Link href="/" className="text-xs font-black uppercase text-muted-foreground mb-4 inline-block">
           ← 返回收數簿
         </Link>
 
         <header className="mb-6">
-          <h1 className="text-4xl font-black">{customer?.name}</h1>
+          <h1 className="text-4xl font-black">{customer?.name || "客戶帳目"}</h1>
           <div className={`mt-4 p-6 rounded-3xl border-2 ${balanceTone}`}>
             <div className="text-[10px] font-black uppercase tracking-widest opacity-60 mb-1">最終對帳結餘</div>
-            <div className="text-4xl font-black">
-              {summary.balance > 0.01
-                ? `佢欠我 $${summary.balance.toLocaleString()}`
-                : summary.balance < -0.01
-                  ? `我欠佢 $${Math.abs(summary.balance).toLocaleString()}`
-                  : "已結清"}
+            <div className="text-4xl font-black tabular-nums">
+              {formatBalanceText(summary.balance)}
             </div>
           </div>
         </header>
@@ -297,19 +335,31 @@ export default function CustomerDetail() {
             className={`py-3 rounded-xl font-black text-sm transition-all ${tab === "timeline" ? "bg-card shadow-sm" : "text-muted-foreground"}`}
             onClick={() => setTab("timeline")}
           >
-            流水
+            流水 ({timeline.length})
           </button>
         </div>
 
         {tab === "summary" && (
-          <div className="grid grid-cols-2 gap-3 mb-2">
-            <div className="p-4 bg-card border border-border rounded-2xl">
-              <div className="text-[10px] font-black uppercase text-muted-foreground mb-1">客欠我 (總額)</div>
-              <div className="text-xl font-black">${summary.totalOwedByCust.toLocaleString()}</div>
+          <div className="space-y-3 mb-2">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-4 bg-card border border-border rounded-2xl">
+                <div className="text-[10px] font-black uppercase text-muted-foreground mb-1">客欠我（總計）</div>
+                <div className="text-xl font-black tabular-nums">${formatHkd(summary.totalOwedByCust)}</div>
+                <div className="text-[11px] font-bold text-muted-foreground mt-2 space-y-0.5 tabular-nums">
+                  <div>我幫客買嘢：${formatHkd(summary.samBuyForCust)}</div>
+                  <div>我找數俾客：${formatHkd(summary.samPayToCust)}</div>
+                </div>
+              </div>
+              <div className="p-4 bg-card border border-border rounded-2xl">
+                <div className="text-[10px] font-black uppercase text-muted-foreground mb-1">客已付／幫我買（總計）</div>
+                <div className="text-xl font-black tabular-nums">${formatHkd(summary.totalOwedBySam)}</div>
+                <div className="text-[11px] font-bold text-muted-foreground mt-2">
+                  收款與客代購金額合計
+                </div>
+              </div>
             </div>
-            <div className="p-4 bg-card border border-border rounded-2xl">
-              <div className="text-[10px] font-black uppercase text-muted-foreground mb-1">我欠客 (總額)</div>
-              <div className="text-xl font-black">${summary.totalOwedBySam.toLocaleString()}</div>
+            <div className="p-3.5 bg-muted/40 border border-border rounded-2xl text-xs font-bold text-muted-foreground">
+              計算方式：最終結餘 = 客欠我（${formatHkd(summary.totalOwedByCust)}） − 客已付／幫我買（${formatHkd(summary.totalOwedBySam)}）
             </div>
           </div>
         )}
@@ -317,21 +367,34 @@ export default function CustomerDetail() {
         {tab === "timeline" && (
           <div className="space-y-3">
             <h2 className="text-xs font-black uppercase tracking-widest text-muted-foreground px-1">流水對帳表</h2>
-            {timeline.map((tx, idx) => (
-              <div key={`${tx.kind}-${tx.id}-${idx}`} className="bg-card border border-border rounded-2xl p-4">
+            {timeline.map((tx) => (
+              <div key={`${tx.kind}-${tx.id}`} className="bg-card border border-border rounded-2xl p-4">
                 <div className="flex justify-between items-start gap-4">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 mb-1">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 mb-1">
                       <span
-                        className={`text-[9px] font-black px-1.5 py-0.5 rounded ${
+                        className={`text-[10px] font-black px-2 py-0.5 rounded ${
                           tx.side === "sam" ? "bg-destructive/10 text-destructive" : "bg-success/10 text-success"
                         }`}
                       >
                         {tx.label}
                       </span>
                       <span className="text-[10px] font-bold text-muted-foreground">{tx.date}</span>
+                      {tx.kind === "item" && tx.batchId && (
+                        <Link
+                          href={`/orders/${tx.batchId}`}
+                          className="text-[10px] font-black px-2 py-0.5 rounded bg-primary/10 text-primary hover:underline"
+                        >
+                          📋 {tx.batchTitle || "睇大單"}
+                        </Link>
+                      )}
                     </div>
-                    <div className="font-bold text-sm truncate">{tx.note}</div>
+                    <div className="font-bold text-sm break-words">
+                      {tx.note}
+                      {tx.kind === "item" && tx.orderNumber && (
+                        <span className="ml-1.5 text-[11px] font-bold text-muted-foreground">#{tx.orderNumber}</span>
+                      )}
+                    </div>
                     {tx.kind === "item" && tx.breakdown && (
                       <div className="text-[10px] font-bold text-muted-foreground mt-1 tabular-nums">{tx.breakdown}</div>
                     )}
@@ -364,9 +427,7 @@ export default function CustomerDetail() {
                                   </div>
                                 </div>
                                 <div className="text-[10px] font-bold text-muted-foreground tabular-nums px-1">
-                                  ≈ HKD {(Number(editCostJpy || 0) * Number(editExchangeRate || 0)).toLocaleString(undefined, {
-                                    maximumFractionDigits: 2,
-                                  })}
+                                  ≈ HKD {formatHkd(Number(editCostJpy || 0) * Number(editExchangeRate || 0))}
                                 </div>
                               </>
                             ) : (
@@ -375,6 +436,7 @@ export default function CustomerDetail() {
                                 <input
                                   className="w-full bg-background border-2 border-border focus:border-primary focus:ring-0 px-3 py-2 rounded-xl font-black tabular-nums"
                                   type="number"
+                                  step="0.01"
                                   value={editCostHkd}
                                   onChange={(e) => setEditCostHkd(e.target.value)}
                                 />
@@ -418,7 +480,7 @@ export default function CustomerDetail() {
                       <div className="mt-2">
                         {editingPaymentId === tx.id ? (
                           <div className="space-y-2">
-                            <div className="flex gap-2">
+                            <div className="flex flex-wrap gap-2">
                               <button
                                 disabled={updatingPaymentId === tx.id}
                                 onClick={() => setEditDirection("in")}
@@ -428,7 +490,7 @@ export default function CustomerDetail() {
                                     : "bg-background border-border text-muted-foreground"
                                 } ${updatingPaymentId === tx.id ? "opacity-60" : ""}`}
                               >
-                                客比錢/物我
+                                客俾錢／幫我買
                               </button>
                               <button
                                 disabled={updatingPaymentId === tx.id}
@@ -439,7 +501,7 @@ export default function CustomerDetail() {
                                     : "bg-background border-border text-muted-foreground"
                                 } ${updatingPaymentId === tx.id ? "opacity-60" : ""}`}
                               >
-                                我找數
+                                我找數俾客
                               </button>
                             </div>
 
@@ -448,6 +510,7 @@ export default function CustomerDetail() {
                               <input
                                 className="flex-1 bg-background border-2 border-border focus:border-primary focus:ring-0 px-3 py-2 rounded-xl font-black tabular-nums"
                                 type="number"
+                                step="0.01"
                                 value={editAmount}
                                 onChange={(e) => setEditAmount(e.target.value)}
                               />
@@ -472,7 +535,7 @@ export default function CustomerDetail() {
                           </div>
                         ) : (
                           <div className="flex items-center justify-between gap-3">
-                            <div className="flex gap-2">
+                            <div className="flex flex-wrap gap-2">
                               <button
                                 disabled={updatingPaymentId === tx.id}
                                 onClick={() => patchPayment(tx.id, { direction: "in" })}
@@ -482,7 +545,7 @@ export default function CustomerDetail() {
                                     : "bg-background border-border text-muted-foreground"
                                 } ${updatingPaymentId === tx.id ? "opacity-60" : ""}`}
                               >
-                                客比錢/物我
+                                客俾錢／幫我買
                               </button>
                               <button
                                 disabled={updatingPaymentId === tx.id}
@@ -493,7 +556,7 @@ export default function CustomerDetail() {
                                     : "bg-background border-border text-muted-foreground"
                                 } ${updatingPaymentId === tx.id ? "opacity-60" : ""}`}
                               >
-                                我找數
+                                我找數俾客
                               </button>
                             </div>
 
@@ -514,11 +577,16 @@ export default function CustomerDetail() {
                       tx.side === "sam" ? "text-destructive" : "text-success"
                     }`}
                   >
-                    {tx.side === "sam" ? `-$${Number(tx.amountHkd).toLocaleString()}` : `+$${Number(tx.amountHkd).toLocaleString()}`}
+                    {tx.side === "sam" ? `-$${formatHkd(tx.amountHkd)}` : `+$${formatHkd(tx.amountHkd)}`}
                   </div>
                 </div>
               </div>
             ))}
+            {timeline.length === 0 && (
+              <div className="bg-card border border-border rounded-2xl p-8 text-center text-sm text-muted-foreground">
+                暫時未有未結清流水紀錄
+              </div>
+            )}
           </div>
         )}
       </div>

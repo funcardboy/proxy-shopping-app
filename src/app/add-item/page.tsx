@@ -13,7 +13,7 @@ interface DetectedItem {
 export default function AddItem() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  
+
   const [customers, setCustomers] = useState<{ id: string; name: string }[]>([]);
   const [loading, setLoading] = useState(false);
   const [ocrLoading, setOcrLoading] = useState(false);
@@ -21,13 +21,12 @@ export default function AddItem() {
   const [detectedItems, setDetectedItems] = useState<DetectedItem[]>([]);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState("");
+  const [manualMode, setManualMode] = useState(false);
 
   const [formData, setFormData] = useState({
     customerId: "",
-    description: "",
     imageUrl: "",
     currency: "JPY",
-    cost: "",
     exchangeRate: "0.052",
     status: "Ordered",
     purchaseDate: new Date().toISOString().split("T")[0],
@@ -49,6 +48,7 @@ export default function AddItem() {
 
     setPendingFile(file);
     setPreviewUrl(URL.createObjectURL(file));
+    setManualMode(false);
     setOcrLoading(true);
 
     try {
@@ -61,11 +61,16 @@ export default function AddItem() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ imageBase64: base64 }),
           });
-          
+
           if (ocrRes.ok) {
             const ocrData = await ocrRes.json();
-            if (ocrData.items) {
-              setDetectedItems(ocrData.items.map((i: any) => ({ ...i, selected: true })));
+            if (Array.isArray(ocrData.items)) {
+              setDetectedItems(
+                ocrData.items.map((i: { name: string; price: number }) => ({
+                  ...i,
+                  selected: true,
+                }))
+              );
             }
           }
         } finally {
@@ -103,11 +108,11 @@ export default function AddItem() {
       }
 
       for (const item of items) {
-        const basePayload: any = {
+        const basePayload = {
           customerId: formData.customerId,
-          description: item.name,
+          description: item.name.trim(),
           imageUrl: finalImageUrl,
-          currency: formData.currency,
+          currency: formData.currency as "JPY" | "HKD",
           status: formData.status,
           purchaseDate: formData.purchaseDate,
         };
@@ -117,15 +122,18 @@ export default function AddItem() {
             ? { ...basePayload, costHkd: item.price }
             : { ...basePayload, costJpy: item.price, exchangeRate: Number(formData.exchangeRate) };
 
-        await secureFetch("/api/items", {
+        const res = await secureFetch("/api/items", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
+        if (!res.ok) {
+          throw new Error("儲存貨品失敗");
+        }
       }
       setSubmitted(true);
       setTimeout(() => router.push("/"), 1500);
-    } catch (error) {
+    } catch {
       alert("提交失敗，請檢查網路連線");
     } finally {
       setLoading(false);
@@ -139,12 +147,14 @@ export default function AddItem() {
           <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
         </div>
         <h1 className="text-2xl font-black mb-2">新增成功</h1>
-        <p className="text-muted-foreground">正在返回 fun card 收數簿...</p>
+        <p className="text-muted-foreground">已計入「客欠我」，正在返回收數簿...</p>
       </div>
     );
   }
 
-  const selectedCount = detectedItems.filter(i => i.selected).length;
+  const selectedItems = detectedItems.filter((i) => i.selected);
+  const selectedCount = selectedItems.length;
+  const hasBlankSelectedName = selectedItems.some((i) => !i.name.trim());
   const exchangeRate = Number(formData.exchangeRate || 0);
   const hkdPreview = (amount: number) =>
     formData.currency === "JPY" ? amount * exchangeRate : amount;
@@ -157,76 +167,86 @@ export default function AddItem() {
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg>
             返回首頁
           </Link>
-          <h1 className="text-4xl font-black tracking-tight">新增貨品</h1>
-          <p className="text-muted-foreground">fun card 收數簿系統</p>
+          <h1 className="text-4xl font-black tracking-tight">我幫客買嘢</h1>
+          <p className="text-muted-foreground text-sm mt-1">記錄我幫客戶代購嘅貨品（記帳後會計入「客欠我」）</p>
         </header>
 
-        {/* SECTION 1: Context (Customer & Rate) */}
+        {/* SECTION 1: Context (Customer, Date & Rate) */}
         <section className="space-y-4 bg-card border-2 border-border p-6 rounded-3xl shadow-sm mb-6">
-           <div className="space-y-1.5">
-              <label className="text-xs font-black uppercase tracking-widest text-primary px-1">1. 選擇客戶 *</label>
+          <div className="space-y-1.5">
+            <label className="text-xs font-black uppercase tracking-widest text-primary px-1">1. 選擇客戶 *</label>
+            <select
+              className="w-full bg-background border-2 border-border focus:border-primary focus:ring-0 p-4 rounded-2xl font-bold transition-all appearance-none"
+              value={formData.customerId}
+              onChange={(e) => setFormData({ ...formData, customerId: e.target.value })}
+              required
+            >
+              <option value="">-- 點擊選擇客戶 --</option>
+              {customers.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-black uppercase tracking-widest text-muted-foreground px-1">購買日期</label>
+            <input
+              type="date"
+              className="w-full bg-background border-2 border-border focus:border-primary focus:ring-0 p-3.5 rounded-2xl font-bold transition-all"
+              value={formData.purchaseDate}
+              onChange={(e) => setFormData({ ...formData, purchaseDate: e.target.value })}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-black uppercase tracking-widest text-muted-foreground px-1">貨幣</label>
               <select
-                className="w-full bg-background border-2 border-border focus:border-primary focus:ring-0 p-4 rounded-2xl font-bold transition-all appearance-none"
-                value={formData.customerId}
-                onChange={(e) => setFormData({ ...formData, customerId: e.target.value })}
-                required
+                className="w-full bg-background border-2 border-border focus:border-primary focus:ring-0 p-4 rounded-2xl font-bold transition-all"
+                value={formData.currency}
+                onChange={(e) => {
+                  const newCurrency = e.target.value;
+                  setFormData({
+                    ...formData,
+                    currency: newCurrency,
+                    exchangeRate: newCurrency === "HKD" ? "1" : "0.052",
+                  });
+                }}
               >
-                <option value="">-- 點擊選擇客戶 --</option>
-                {customers.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
+                <option value="JPY">JPY (日元)</option>
+                <option value="HKD">HKD (港幣)</option>
               </select>
             </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-black uppercase tracking-widest text-muted-foreground px-1">貨幣</label>
-                <select
-                  className="w-full bg-background border-2 border-border focus:border-primary focus:ring-0 p-4 rounded-2xl font-bold transition-all"
-                  value={formData.currency}
-                  onChange={(e) => {
-                    const newCurrency = e.target.value;
-                    setFormData({ 
-                      ...formData, 
-                      currency: newCurrency,
-                      exchangeRate: newCurrency === "HKD" ? "1" : "0.052"
-                    });
-                  }}
-                >
-                  <option value="JPY">JPY (日元)</option>
-                  <option value="HKD">HKD (港幣)</option>
-                </select>
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-xs font-black uppercase tracking-widest text-muted-foreground px-1">匯率 *</label>
-                <input
-                  className="w-full bg-background border-2 border-border focus:border-primary focus:ring-0 p-4 rounded-2xl font-bold transition-all"
-                  type="number"
-                  step="0.0001"
-                  value={formData.exchangeRate}
-                  onChange={(e) => setFormData({ ...formData, exchangeRate: e.target.value })}
-                  disabled={formData.currency === "HKD"}
-                />
-              </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-black uppercase tracking-widest text-muted-foreground px-1">匯率 *</label>
+              <input
+                className="w-full bg-background border-2 border-border focus:border-primary focus:ring-0 p-4 rounded-2xl font-bold transition-all disabled:opacity-50"
+                type="number"
+                step="0.0001"
+                value={formData.exchangeRate}
+                onChange={(e) => setFormData({ ...formData, exchangeRate: e.target.value })}
+                disabled={formData.currency === "HKD"}
+              />
             </div>
+          </div>
         </section>
 
         {/* SECTION 2: OCR Upload */}
         <section className="mb-8">
-          <div 
+          <div
             onClick={() => fileInputRef.current?.click()}
             className={`border-2 border-dashed rounded-3xl p-8 flex flex-col items-center justify-center gap-3 transition-all cursor-pointer ${ocrLoading ? "bg-muted animate-pulse border-muted-foreground/20" : "bg-card border-border hover:border-primary/50"}`}
           >
-            <input 
-              type="file" 
-              ref={fileInputRef} 
-              className="hidden" 
-              accept="image/*" 
-              onChange={handleFileUpload} 
+            <input
+              type="file"
+              ref={fileInputRef}
+              className="hidden"
+              accept="image/*"
+              onChange={handleFileUpload}
             />
             {previewUrl ? (
               <div className="relative w-20 h-20 rounded-xl overflow-hidden border-2 border-primary/20">
-                <img src={previewUrl} className="w-full h-full object-cover" />
+                <img src={previewUrl} alt="收據預覽" className="w-full h-full object-cover" />
                 {ocrLoading && <div className="absolute inset-0 bg-black/40 flex items-center justify-center text-white text-[10px] font-bold">OCR...</div>}
               </div>
             ) : (
@@ -245,35 +265,46 @@ export default function AddItem() {
               <div className="flex items-center justify-between px-1">
                 <h3 className="text-xs font-black uppercase tracking-widest text-muted-foreground">貨品清單 ({detectedItems.length})</h3>
                 <div className="flex gap-4">
-                  <button 
+                  <button
+                    type="button"
                     onClick={() => setDetectedItems([...detectedItems, { name: "", price: 0, selected: true }])}
                     className="text-[10px] font-bold text-primary uppercase"
                   >
                     + 新增一行
                   </button>
-                  <button onClick={() => setDetectedItems([])} className="text-[10px] font-bold text-destructive uppercase">清除全部</button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDetectedItems([]);
+                      setManualMode(false);
+                    }}
+                    className="text-[10px] font-bold text-destructive uppercase"
+                  >
+                    清除全部
+                  </button>
                 </div>
               </div>
               <div className="bg-card border border-border rounded-2xl overflow-hidden divide-y divide-border shadow-sm">
                 {detectedItems.map((item, idx) => (
                   <div key={idx} className="flex items-center gap-3 p-4 hover:bg-muted/30 transition-colors">
-                    <input 
-                      type="checkbox" 
+                    <input
+                      type="checkbox"
                       className="w-5 h-5 rounded-md border-2 border-border text-primary focus:ring-0 transition-all"
                       checked={item.selected}
                       onChange={() => {
                         const newItems = [...detectedItems];
-                        newItems[idx].selected = !newItems[idx].selected;
+                        newItems[idx] = { ...newItems[idx], selected: !newItems[idx].selected };
                         setDetectedItems(newItems);
                       }}
                     />
                     <div className="flex-1 min-w-0">
-                      <input 
+                      <input
                         className="w-full bg-transparent border-none p-0 font-bold text-sm focus:ring-0"
+                        placeholder="輸入貨品名稱..."
                         value={item.name}
                         onChange={(e) => {
                           const newItems = [...detectedItems];
-                          newItems[idx].name = e.target.value;
+                          newItems[idx] = { ...newItems[idx], name: e.target.value };
                           setDetectedItems(newItems);
                         }}
                       />
@@ -282,12 +313,13 @@ export default function AddItem() {
                       <div className="flex items-center justify-end gap-1 font-black tabular-nums text-primary">
                         <span className="text-[10px] opacity-40">{formData.currency}</span>
                         <input
-                          className="w-16 bg-transparent border-none p-0 text-right font-black focus:ring-0"
+                          className="w-20 bg-transparent border-none p-0 text-right font-black focus:ring-0"
                           type="number"
+                          step="0.01"
                           value={item.price}
                           onChange={(e) => {
                             const newItems = [...detectedItems];
-                            newItems[idx].price = Number(e.target.value);
+                            newItems[idx] = { ...newItems[idx], price: Number(e.target.value) };
                             setDetectedItems(newItems);
                           }}
                         />
@@ -306,14 +338,15 @@ export default function AddItem() {
         </section>
 
         {/* SECTION 3: Manual Entry (Alternative) */}
-        {!previewUrl && (
+        {!previewUrl && !manualMode && (
           <div className="bg-muted/40 p-6 rounded-3xl border border-dashed border-border mb-8">
             <h3 className="text-xs font-black uppercase tracking-widest text-muted-foreground mb-4 text-center">或手動新增</h3>
             <div className="flex justify-center">
               <button
+                type="button"
                 onClick={() => {
                   setDetectedItems([{ name: "", price: 0, selected: true }]);
-                  setPreviewUrl("manual"); // dummy preview to show list
+                  setManualMode(true);
                 }}
                 className="bg-card border-2 border-border p-4 rounded-2xl font-bold text-sm active:scale-95 transition-all"
               >
@@ -327,14 +360,9 @@ export default function AddItem() {
         <div className="fixed bottom-0 left-0 right-0 p-6 bg-background/80 backdrop-blur-lg border-t border-border z-50">
           <div className="max-w-lg mx-auto">
             <button
-              onClick={() => {
-                if (selectedCount > 0) {
-                  executeSubmission(detectedItems.filter(i => i.selected));
-                } else {
-                  executeSubmission([{ name: formData.description, price: Number(formData.cost) }]);
-                }
-              }}
-              disabled={loading || !formData.customerId || (selectedCount === 0 && (!formData.description || !formData.cost))}
+              type="button"
+              onClick={() => executeSubmission(selectedItems)}
+              disabled={loading || !formData.customerId || selectedCount === 0 || hasBlankSelectedName}
               className="w-full bg-primary text-white p-5 rounded-2xl font-black text-lg shadow-xl shadow-primary/20 active:scale-[0.98] transition-all disabled:opacity-50 flex items-center justify-center gap-2"
             >
               {loading ? (
@@ -343,10 +371,15 @@ export default function AddItem() {
                   正在上傳與儲存...
                 </>
               ) : (
-                selectedCount > 0 ? `確認批量新增 ${selectedCount} 件貨品` : "確認手動新增"
+                `確認批量新增 ${selectedCount} 件貨品`
               )}
             </button>
-            {!formData.customerId && <p className="text-[10px] text-center text-destructive font-bold uppercase mt-2">請先於上方選擇客戶</p>}
+            {!formData.customerId && (
+              <p className="text-[10px] text-center text-destructive font-bold uppercase mt-2">請先於上方選擇客戶</p>
+            )}
+            {formData.customerId && selectedCount > 0 && hasBlankSelectedName && (
+              <p className="text-[10px] text-center text-destructive font-bold uppercase mt-2">請填寫所有已選貨品名稱</p>
+            )}
           </div>
         </div>
       </div>

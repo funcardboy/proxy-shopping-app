@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { getItems, addItem } from '@/lib/google-sheets/api';
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const items = await getItems();
+    const includeCleared = new URL(request.url).searchParams.get('includeCleared') === 'true';
+    const items = await getItems({ includeCleared });
     return NextResponse.json(items);
   } catch (error) {
     return NextResponse.json({ error: 'Failed to fetch items' }, { status: 500 });
